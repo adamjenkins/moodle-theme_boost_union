@@ -1,0 +1,46 @@
+name: Mirror upstream releases as Composer tags
+
+on:
+  schedule:
+    - cron: '17 3 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  mirror:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Mirror tags
+        env:
+          UPSTREAM: https://github.com/moodle-an-hochschulen/moodle-theme_boost_union.git
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          cp composer-template.json /tmp/composer.json
+          git fetch --no-tags "$UPSTREAM" '+refs/tags/*:refs/upstream/*'
+          existing=$(git ls-remote --tags origin | awk '{print $2}' \
+                     | sed 's#^refs/tags/##; s#\^{}$##' | sort -u)
+          for ref in $(git for-each-ref --format='%(refname:strip=2)' refs/upstream); do
+            if [[ "$ref" =~ ^v?([0-9]+)\.([0-9]+)-r([0-9]+)$ ]]; then
+              new="${BASH_REMATCH[1]}.${BASH_REMATCH[2]}.${BASH_REMATCH[3]}"
+            else
+              continue
+            fi
+            if grep -qx "$new" <<<"$existing"; then
+              continue
+            fi
+            git checkout -q --detach "refs/upstream/$ref"
+            cp /tmp/composer.json composer.json
+            git add composer.json
+            git commit -q -m "Add composer.json for upstream $ref"
+            git tag "$new"
+            git push -q origin "refs/tags/$new"
+            echo "Tagged $new from upstream $ref"
+          done
